@@ -45,3 +45,20 @@ fn a_32768_device_lays_out_a_pack_past_the_16384_clamp() {
     // Leave the fallback in place for whatever runs next.
     note_atlas_limit(MAX_ATLAS_SIZE);
 }
+
+/// A 32768² atlas is 4 GiB, which wrapped to 0 bytes in `u32`: the layout stops at 2 GiB.
+#[test]
+fn an_atlas_stops_at_two_gib_whatever_side_the_device_allows() {
+    assert_eq!(atlas_bytes(16384, 32768), Some(2 << 30));
+    assert_eq!(atlas_bytes(16384, 32769), None);
+    assert_eq!(atlas_bytes(32768, 32768), None);
+
+    // Sheets only a 32768-wide atlas holds, one to a row; a layout reads only their sizes.
+    let sheets = |count: u32| -> Vec<PackedImage> {
+        (0..count)
+            .map(|i| (format!("gui/big{i}"), 32767, 1024, Vec::new()))
+            .collect()
+    };
+    assert!(HudAtlas::layout(&sheets(15), &HashSet::new(), 32768).is_ok());
+    assert!(HudAtlas::layout(&sheets(17), &HashSet::new(), 32768).is_err());
+}

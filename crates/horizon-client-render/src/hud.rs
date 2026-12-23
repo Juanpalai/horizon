@@ -208,6 +208,17 @@ pub const MAX_ATLAS_SIZE: u32 = 16384;
 /// NVIDIA's 32768 `max_texture_dimension_2d` (a 32768² RGBA atlas is 4 GiB).
 /// A device reporting more than that is absurd, and is capped here.
 pub const MAX_ATLAS_SIDE: u32 = 32768;
+/// The most RGBA bytes the atlas may take, whatever side the device allows: it is built in
+/// memory and then held again by the GPU, and a 32768² one would be 4 GiB. 2 GiB is twice a
+/// full [`MAX_ATLAS_SIZE`] atlas, and keeps the `u32` offsets into its pixels in range.
+const MAX_ATLAS_BYTES: usize = 2 << 30;
+/// The RGBA bytes of a `width` x `height` atlas. None past [`MAX_ATLAS_BYTES`].
+fn atlas_bytes(width: u32, height: u32) -> Option<usize> {
+    (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)
+        .filter(|&bytes| bytes <= MAX_ATLAS_BYTES)
+}
 /// The opened device's `max_texture_dimension_2d`, noted by `Renderer::new`
 /// (`gfx.rs`): a resource load runs on its own threads and reads it here, as it
 /// reads the adapter's sprite arrays there. Until a renderer has opened (a
@@ -1475,7 +1486,11 @@ impl HudAtlas {
                     Self::shelves(images, width, true),
                 ]
                 .into_iter()
-                .filter(|(_, glyph_region)| glyph_region + GLYPH_ROWS <= max)
+                .filter(|(_, glyph_region)| {
+                    let rows = glyph_region + GLYPH_ROWS;
+                    // `pack` rounds the height up to a multiple of 1024.
+                    rows <= max && atlas_bytes(width, rows.next_multiple_of(1024)).is_some()
+                })
                 .min_by_key(|&(_, glyph_region)| glyph_region);
                 if let Some((placements, glyph_region)) = best {
                     return Ok((width, placements, glyph_region));
@@ -1484,7 +1499,7 @@ impl HudAtlas {
             if width >= max {
                 let texels: u64 = images.iter().map(|i| u64::from(i.1) * u64::from(i.2)).sum();
                 return Err(format!(
-                    "the textures ({} images, {texels} texels) do not fit a {max}x{max} atlas",
+                    "the textures ({} images, {texels} texels) do not fit a {max}x{max} atlas of at most 2 GiB",
                     images.len()
                 )
                 .into());
@@ -2083,7 +2098,9 @@ impl HudAtlas {
         // A multiple of 1024 rather than a power of two: the default resources
         // need 4096x5120 (8192 rows before), Faithful 32x 4096x12288 (16384).
         let height = (glyph_region + GLYPH_ROWS).next_multiple_of(1024);
-        let mut pixels = vec![0u8; (width * height * 4) as usize];
+        let bytes = atlas_bytes(width, height)
+            .ok_or_else(|| format!("a {width}x{height} atlas is past the 2 GiB limit"))?;
+        let mut pixels = vec![0u8; bytes];
         let mut sprites = HashMap::new();
         let mut at_scale_one = HashMap::new();
         let mut translucent = HashSet::new();
